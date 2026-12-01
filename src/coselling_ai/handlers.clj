@@ -189,14 +189,18 @@
    otherwise the caller's — an anonymous visitor still needs to see offers."
   [request game-name]
   (try
-    (let [base {:as :json :throw-exceptions false}
+    (let [base {:as :json :throw-exceptions false
+                :conn-timeout 5000 :socket-timeout 10000}
           req (if (gm-config/resolve-mom-game-token)
                 (with-service-auth base)
                 (gm-identity/request-user-auth request base))
-          resp (http/get (str (gm-identity/mom-url nil)
-                              "/api/v1/storage/game/" game-name "/reload")
-                         req)]
-      (:body resp))
+          {:keys [status body]} (http/get (str (gm-identity/mom-url nil)
+                                              "/api/v1/storage/game/" game-name "/reload")
+                                         req)]
+      (if (= 200 status)
+        body
+        (do (log! "WARN" "UI state reload refused" {:game game-name :status status})
+            nil)))
     (catch Exception e
       (log! "ERROR" "UI state reload failed" {:error (.getMessage e)})
       nil)))
@@ -228,9 +232,10 @@
   (when-let [game-name (current-game-name)]
     (editorial/refresh-registration! game-name)
     (let [state (fetch-game-state {} game-name)
-          state (if (and (map? state) (contains? state :state)) (:state state) state)]
-      (when (map? state)
-        (blog/set-feed! (get-in state [:attention :feed] []))))))
+          state (if (and (map? state) (contains? state :state)) (:state state) state)
+          items (get-in state [:attention :feed])]
+      (when (sequential? items)
+        (blog/set-feed! items)))))
 
 (defn public-game-state
   "The anonymous read model: published content and the offer catalog only.

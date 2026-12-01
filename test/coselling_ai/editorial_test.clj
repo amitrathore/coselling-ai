@@ -4,9 +4,11 @@
    someone else, or twice, is refused."
   (:require [clojure.test :refer :all]
             [clojure.string :as str]
+            [clj-http.client :as http]
             [coselling-ai.blog :as blog]
             [coselling-ai.editorial :as editorial]
-            [coselling-ai.handlers :as handlers]))
+            [coselling-ai.handlers :as handlers]
+            [game.gm.runtime :as gm-runtime]))
 
 (defn- member [player-name roles]
   {:type "member" :player-name player-name :membership-id (str "m-" player-name)
@@ -141,6 +143,29 @@
     (is (not (str/includes? (pr-str public) "Why we pay for outcomes")))))
 
 ;; --- The blog ---
+
+(deftest published-feed-retries-after-a-timeout
+  (let [old-post {:slug "previous-post" :payload {:title "Previous post"}}
+        new-post {:slug "new-post" :payload {:title "New post"}}
+        attempts (atom 0)]
+    (blog/set-feed! [old-post])
+    (try
+      (with-redefs [gm-runtime/game-name-handle (atom "coselling-ai")
+                    editorial/refresh-registration! (constantly nil)
+                    http/get (fn [_ options]
+                               (is (= 5000 (:conn-timeout options)))
+                               (is (= 10000 (:socket-timeout options)))
+                               (case (swap! attempts inc)
+                                 1 (throw (java.net.SocketTimeoutException. "Read timed out"))
+                                 2 {:status 503 :body {:error "unavailable"}}
+                                 3 {:status 200 :body {:state {:attention {}}}}
+                                 4 {:status 200 :body {:state {:attention {:feed [new-post]}}}}))]
+        (dotimes [_ 3]
+          (handlers/refresh-published!)
+          (is (= [old-post] (blog/posts))))
+        (handlers/refresh-published!)
+        (is (= [new-post] (blog/posts))))
+      (finally (blog/set-feed! [])))))
 
 (defn- GET [uri]
   (handlers/app {:request-method :get :uri uri :scheme :https :headers {"host" "coselling.example"}}))

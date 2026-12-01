@@ -105,7 +105,7 @@
   (try
     (let [r (http/get (str (gm-identity/mom-url nil) "/admin/games")
                       {:headers (gm-config/mom-auth-headers) :as :json :throw-exceptions false
-                       :connection-timeout 5000 :socket-timeout 10000})
+                       :conn-timeout 5000 :socket-timeout 10000})
           games (if (vector? (:body r)) (:body r) (get-in r [:body :games]))
           game (first (filter #(= game-name (:game/game-name %)) games))
           ready (and (= 200 (:status r))
